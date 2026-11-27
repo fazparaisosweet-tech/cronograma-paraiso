@@ -392,9 +392,15 @@ def ler_protocolo(pasta):
 
     # Cabeçalho (linha com AÇÃO)
     inicio = None
+    col_codigo = None
     for i, linha in enumerate(ws.iter_rows(min_row=1, max_row=10, values_only=True), start=1):
         if linha and str(linha[0] or "").strip().upper() in ("AÇÃO", "ACAO", "AÇAO"):
             inicio = i + 1
+            # coluna CÓDIGO (opcional): código do almoxarifado de cada produto
+            for j, v in enumerate(linha):
+                t = str(v or "").strip().upper().replace("Ó", "O")
+                if t == "CODIGO":
+                    col_codigo = j
             break
     if inicio is None:
         print("⚠️ Protocolo: cabeçalho AÇÃO não encontrado")
@@ -405,6 +411,15 @@ def ler_protocolo(pasta):
     atual = None
     for n, linha in enumerate(ws.iter_rows(min_row=inicio, values_only=True), start=inicio):
         acao, descricao, produto, dose = (list(linha) + [None] * 4)[:4]
+        codigo = ""
+        if col_codigo is not None and col_codigo < len(linha) and linha[col_codigo] is not None:
+            cv = linha[col_codigo]
+            if isinstance(cv, (int, float)):
+                codigo = str(int(cv)).zfill(7)  # Excel guardou como número: volta os zeros
+            else:
+                codigo = str(cv).strip()
+                if codigo.isdigit():
+                    codigo = codigo.zfill(7)
         if acao is not None and str(acao).strip():
             atual = {
                 "nome": " ".join(str(acao).split()),
@@ -426,7 +441,12 @@ def ler_protocolo(pasta):
             d = " ".join(str(dose).split()) if dose is not None else ""
         if d in ("", "-"):
             avisos.append(f"linha {n}: '{p}' em {atual['nome']} está sem dose")
-        atual["produtos"].append({"produto": p, "dosagem_2000l": d})
+        item = {"produto": p, "dosagem_2000l": d}
+        if codigo and codigo != "-":
+            item["codigo"] = codigo
+        elif col_codigo is not None:
+            avisos.append(f"linha {n}: '{p}' em {atual['nome']} está sem código")
+        atual["produtos"].append(item)
 
     # Agrupa sub-aplicações: "1.2 IND V" -> coluna "1 IND V"
     acoes = []
@@ -460,6 +480,14 @@ try:
 except Exception as e:
     # Erro no protocolo não impede a atualização do cronograma
     print(f"⚠️ Protocolo não atualizado: {e}")
+
+# Status: horário desta execução. O app avisa quando o cronograma
+# fica dias sem ser publicado (servidor parado, erro no script etc.).
+try:
+    with open(os.path.join(PASTA_GITHUB, "status.json"), "w", encoding="utf-8") as f:
+        json.dump({"gerado_em": datetime.now().strftime("%Y-%m-%dT%H:%M:%S")}, f)
+except Exception as e:
+    print(f"⚠️ status.json não gravado: {e}")
 
 # =========================
 # ENVIAR GITHUB
